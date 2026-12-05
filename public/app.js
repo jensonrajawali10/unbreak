@@ -20,7 +20,7 @@ window.__unbreak = S; // debug handle for the audit
 function show(id) { for (const s of ['home', 'session', 'results']) $(s).classList.toggle('hidden', s !== id); }
 function setUi(ui) {
   if (S.ui === ui) return; S.ui = ui; log('ui:', ui);
-  $('state').className = 'statechip ' + ui; $('stateText').textContent = UI_TEXT[ui];
+  $('state').className = 'statechip ' + ui; $('stateText').textContent = UI_TEXT[ui]; $('session').dataset.ui = ui;
   $('session').classList.toggle('speaking', ui === 'speaking');
 }
 let snackTimer;
