@@ -44,7 +44,7 @@ button{font:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .vf>i:nth-child(3){bottom:0;left:0;border-right:0;border-top:0}.vf>i:nth-child(4){bottom:0;right:0;border-left:0;border-top:0}
 .scan{position:absolute;left:6px;right:6px;top:0;height:2px;background:linear-gradient(90deg,var(--blue),var(--red),var(--yellow),var(--green));box-shadow:0 0 14px var(--blue);animation:scan 2.8s var(--ease) infinite alternate}
 @keyframes scan{from{transform:translateY(20px)}to{transform:translateY(min(30vh,280px))}}
-.objchip{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:var(--blue);color:#fff;font-weight:700;font-size:13px;padding:7px 14px;border-radius:999px;white-space:nowrap;box-shadow:var(--shadow)}
+.objchip{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:var(--blue);color:#fff;font-weight:700;font-size:13px;padding:7px 14px;border-radius:999px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:calc(100% - 32px);text-align:center;box-shadow:var(--shadow)}
 .demo-banner{position:absolute;left:22px;right:22px;top:12px;font-size:14px;border-radius:16px;padding:10px 14px;box-shadow:var(--shadow);animation:dropin 6s var(--ease) infinite}
 .stop{background:var(--red);color:#fff}
 @keyframes dropin{0%,8%{transform:translateY(-140%);opacity:0}16%,70%{transform:none;opacity:1}80%,100%{transform:translateY(-140%);opacity:0}}
@@ -103,7 +103,7 @@ h1{font-size:clamp(23px,6.2vw,48px);line-height:1.15;font-weight:780;letter-spac
 .banner.stop{background:var(--red);color:#fff}
 .banner.caution{background:var(--yellow);color:#201600}
 .banner.done{background:var(--green);color:#04210f}
-.objchip.live{top:auto;bottom:calc(270px + env(safe-area-inset-bottom));transform:translateX(-50%);animation:rise 450ms var(--ease)}
+.objchip.live{left:16px;right:16px;width:fit-content;margin:0 auto;top:auto;bottom:calc(270px + env(safe-area-inset-bottom));transform:none;animation:rise 450ms var(--ease)}
 /* caption: fixed-height box (no layout shift); lines cross-fade, words fade in one by one */
 .caption{position:absolute;left:16px;right:16px;bottom:calc(112px + env(safe-area-inset-bottom));height:150px;pointer-events:none}
 .capline{position:absolute;left:0;right:0;bottom:0;font-size:clamp(26px,7.4vw,40px);line-height:1.2;font-weight:760;letter-spacing:-.01em;
