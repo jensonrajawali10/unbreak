@@ -360,6 +360,7 @@ function bindLive(ws, sess, { alreadySetup }) {
     if (!S.running) return;
     if (msg.sessionResumptionUpdate?.resumable && msg.sessionResumptionUpdate.newHandle) S.resumeHandle = msg.sessionResumptionUpdate.newHandle;
     const sc = msg.serverContent;
+    if (sc || msg.toolCall) S.gotReply = true;
     if (sc) {
       for (const p of sc.modelTurn?.parts || []) {
         if (p.inlineData?.data && p.inlineData.mimeType?.startsWith('audio')) {
@@ -407,7 +408,17 @@ async function onLiveReady(ws) {
       // first look = one turn with image + question together, so the model must look before it answers
       const img = grabFrame(768, 0.85, true);
       const parts = img ? [{ inlineData: { mimeType: 'image/jpeg', data: img } }, { text: "What is this and what's wrong?" }] : [{ text: "I'm pointing my camera at something. What is it and what's wrong?" }];
-      ws.send(JSON.stringify({ clientContent: { turns: [{ role: 'user', parts }], turnComplete: true } }));
+      const firstLook = JSON.stringify({ clientContent: { turns: [{ role: 'user', parts }], turnComplete: true } });
+      S.gotReply = false; ws.send(firstLook);
+      // watchdog: a silent coach is the worst failure. resend once at 5s, reconnect fresh at 10s.
+      setTimeout(() => { if (!S.gotReply && S.running && S.ws === ws && ws.readyState === 1) { log('watchdog: no reply in 5s, resending first look'); ws.send(firstLook); } }, 5000);
+      setTimeout(() => {
+        if (S.gotReply || !S.running || S.ws !== ws) return;
+        log('watchdog: still silent at 10s, reconnecting');
+        S.kicked = false; S.resumeHandle = null; S.ws = null;
+        try { ws.close(); } catch {}
+        liveFailed('silent first turn', true);
+      }, 10000);
     };
     kick();
   }
