@@ -123,13 +123,13 @@ h1 .grad{color:inherit}
 .glow{position:absolute;left:-20%;right:-20%;bottom:-4%;height:44%;pointer-events:none;opacity:0;transform-origin:50% 100%;transition:opacity 500ms var(--ease),transform 500ms var(--ease);will-change:opacity,transform}
 /* voice states: idle/connecting pulse softly, listening gathers brighter, thinking shifts hue (pink layer cross-fades), speaking/error recede */
 #session[data-ui=connecting] .glow,#session[data-ui=reconnecting] .glow,#session[data-ui=snapshot] .glow{opacity:.5;animation:glow-idle 3.4s ease-in-out infinite}
-#session[data-ui=listening] .glow{opacity:.95;transform:scaleY(1.2);animation:glow-gather 4.5s ease-in-out infinite}
+#session[data-ui=listening] .glow{opacity:.48;transform:scaleY(.46);animation:glow-gather 4.5s ease-in-out infinite}
 #session[data-ui=thinking] .glow{opacity:.6}
 #session[data-ui=thinking] .glow::after{animation:glow-hue 2.4s ease-in-out infinite alternate}
 #session.speaking .glow,#session[data-ui=speaking] .glow{opacity:.22;transform:scaleY(.8)}
 @keyframes glow-breathe{0%,100%{opacity:.38;transform:scaleY(.92)}50%{opacity:.58;transform:scaleY(1.08)}}
 @keyframes glow-idle{0%,100%{opacity:.35}50%{opacity:.6}}
-@keyframes glow-gather{0%,100%{opacity:.85;transform:scaleY(1.15)}50%{opacity:1;transform:scaleY(1.3)}}
+@keyframes glow-gather{0%,100%{opacity:.42;transform:scaleY(.42)}50%{opacity:.5;transform:scaleY(.5)}}
 @keyframes glow-hue{from{opacity:0}to{opacity:1}}
 .top{position:absolute;top:0;left:0;right:0;display:flex;align-items:center;gap:10px;padding:calc(12px + env(safe-area-inset-top)) 14px 14px;background:linear-gradient(rgba(0,0,0,.35),transparent)}
 .chip{background:#fff;color:var(--on);border-radius:999px;padding:8px 14px;font-size:15px;font-weight:600;font-variant-numeric:tabular-nums}
@@ -153,8 +153,8 @@ h1 .grad{color:inherit}
   transform:translateY(-170%);opacity:0;transition:transform 340ms var(--spring),opacity 240ms var(--ease)}
 .banner.show{transform:none;opacity:1}
 .banner.stop{background-color:var(--stop)}
-.banner.caution{background-image:none;background-color:#303030;color:#fff;box-shadow:none}
-.banner.done{background-image:none;background-color:#303030;color:#fff;box-shadow:none}
+.banner.caution{background-image:none;background-color:#FBBC04;color:#1f1f1f;box-shadow:none}
+.banner.done{background-image:none;background-color:#188038;color:#fff;box-shadow:none}
 .objchip.live{left:16px;right:16px;width:fit-content;margin:0 auto;top:auto;bottom:calc(240px + env(safe-area-inset-bottom));transform:none;animation:rise 340ms var(--spring) backwards}
 /* caption: fixed-height box (no layout shift); one light line at a time, words fade in */
 .caption{position:absolute;left:16px;right:16px;bottom:calc(112px + env(safe-area-inset-bottom));height:120px;pointer-events:none}
