@@ -3,6 +3,7 @@
 import express from 'express';
 import { GoogleGenAI } from '@google/genai';
 import { readFileSync } from 'node:fs';
+import QRCode from 'qrcode';
 
 const PORT = process.env.PORT || 8080;
 const LIVE_MODEL = process.env.LIVE_MODEL || 'gemini-4-live';
@@ -50,8 +51,18 @@ const TOOLS = [{
 }];
 
 const app = express();
+app.set('trust proxy', 1);
 app.use(express.json({ limit: '8mb' }));
+// Dynamic QR for the current origin, registered before static so it wins over public/qr.svg.
+app.get('/qr.svg', async (req, res) => {
+  const proto = (req.get('x-forwarded-proto') || req.protocol || 'https').split(',')[0].trim();
+  const host = (req.get('x-forwarded-host') || req.get('host') || '').split(',')[0].trim();
+  const url = `${proto}://${host}`;
+  const svg = await QRCode.toString(url, { type: 'svg', margin: 1, color: { dark: '#111111', light: '#ffffff' } });
+  res.type('image/svg+xml').set('Cache-Control', 'no-store').send(svg);
+});
 app.use(express.static('public'));
+
 
 // Key: env var first (Cloud Run), then a local secrets file (dev box). Never logged.
 const KEY_FILE = process.env.GEMINI_API_KEY_FILE || '/home/box/secrets/gemini_api_key';
@@ -225,7 +236,7 @@ let groundingBlockedUntil = 0; // this key has hit Search-grounding quota (429);
 async function fast(kind, object) {
   if (Date.now() > groundingBlockedUntil) {
     try {
-      const r = await generate({ contents: TASKS[kind](object), config: { tools: [{ googleSearch: {} }] } }, MODEL_TIMEOUT_MS);
+      const r = await generate({ contents: TASKS[kind](object), config: { tools: [{ googleSearch: {} }] } }, 8000); // grounded-only cap; ungrounded fallback keeps MODEL_TIMEOUT_MS
       const out = parseJson(r.text) || {};
       const src = r.candidates?.[0]?.groundingMetadata?.groundingChunks?.find((c) => c.web?.uri)?.web;
       if (!out.url && src) out.url = src.uri;

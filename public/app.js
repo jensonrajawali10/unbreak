@@ -149,7 +149,7 @@ async function startSession(btn) {
   teardown();
   S.tapAt = tapAt; S.firstAudioLogged = false; S.lastVoiceAt = 0; S.turnEndAt = 0; S.awaitReply = false; S.lastFrameSig = '';
   S.mode = $('snapMode').checked ? 'snapshot' : 'live';
-  Object.assign(S, { object: null, agentsAsked: false, cards: {}, fixedSummary: '', history: [], heard: '', lastSay: '', muted: false, resumeHandle: null, reconnects: 0, ui: '', kicked: false });
+  Object.assign(S, { object: null, agentsAsked: false, agentsResized: false, cards: {}, fixedSummary: '', history: [], heard: '', lastSay: '', muted: false, resumeHandle: null, reconnects: 0, ui: '', kicked: false });
   resetCards(); caption(''); $('objchip').classList.add('hidden'); $('error').classList.add('hidden'); $('session').classList.remove('has-error'); $('badge').classList.add('hidden');
   $('mute').classList.remove('off'); $('mute').textContent = '🎙';
   expandFrom(btn);
@@ -157,13 +157,10 @@ async function startSession(btn) {
   // Permissions and audio unlock must happen in this gesture (iOS). AudioContext is reused across sessions.
   ensureAudio();
   try { speechSynthesis.speak(new SpeechSynthesisUtterance(' ')); } catch {}
-  try {
-    S.stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: S.facing }, width: { ideal: 1280 }, height: { ideal: 720 } },
-      audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
-    });
-  } catch (e) { return permissionError(e); }
+  try { S.stream = await openMedia(); }
+  catch (e) { return permissionError(e); }
   $('cam').srcObject = S.stream;
+  listCameras();
   S.running = true; S.startedAt = Date.now();
   S.timers.push(setInterval(() => { $('timer').textContent = fmt(Date.now() - S.startedAt); }, 500));
   startMeter(); keepAwake();
@@ -186,20 +183,59 @@ async function keepAwake() {
 }
 document.addEventListener('visibilitychange', () => { if (S.running && document.visibilityState === 'visible') keepAwake(); });
 
+const VIDEO_SIZE = { width: { ideal: 1280 }, height: { ideal: 720 } };
+const audioConstraints = () => ({ echoCancellation: true, noiseSuppression: true, channelCount: 1 });
+function videoConstraints(deviceId) {
+  return deviceId ? { deviceId: { exact: deviceId }, ...VIDEO_SIZE } : { facingMode: { ideal: S.facing }, ...VIDEO_SIZE };
+}
+async function openMedia() {
+  const saved = localStorage.getItem('unbreak.camera');
+  try {
+    if (saved) return await navigator.mediaDevices.getUserMedia({ video: videoConstraints(saved), audio: audioConstraints() });
+  } catch (e) { log('saved camera failed, using default', e.message); localStorage.removeItem('unbreak.camera'); }
+  return navigator.mediaDevices.getUserMedia({ video: videoConstraints(), audio: audioConstraints() });
+}
+async function listCameras() {
+  const sel = $('camera'); if (!sel) return;
+  let cams = [];
+  try { cams = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput'); } catch (e) { log('enumerateDevices', e); }
+  sel.innerHTML = cams.map((d, i) => `<option value="${esc(d.deviceId)}">${esc(d.label || 'Camera ' + (i + 1))}</option>`).join('');
+  const cur = S.stream?.getVideoTracks()[0]?.getSettings()?.deviceId;
+  if (cur) sel.value = cur;
+  sel.classList.toggle('hidden', cams.length <= 1);
+}
+async function switchCamera(deviceId) {
+  if (!S.stream || !deviceId) return;
+  try {
+    const v = await navigator.mediaDevices.getUserMedia({ video: videoConstraints(deviceId) });
+    S.stream.getVideoTracks().forEach((t) => { t.stop(); S.stream.removeTrack(t); });
+    const track = v.getVideoTracks()[0]; S.stream.addTrack(track); $('cam').srcObject = S.stream;
+    const facing = track.getSettings()?.facingMode;
+    if (facing) S.facing = facing;
+    $('cam').style.transform = S.facing === 'user' ? 'scaleX(-1)' : '';
+    localStorage.setItem('unbreak.camera', deviceId);
+    if ($('camera')) $('camera').value = deviceId;
+  } catch (e) { snack('Could not switch camera'); log('switch camera failed', e); }
+}
+$('camera').onchange = (e) => switchCamera(e.target.value);
+
 async function flipCamera() {
   if (!S.stream) return;
   S.facing = S.facing === 'environment' ? 'user' : 'environment';
   try {
-    const v = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: S.facing }, width: { ideal: 1280 }, height: { ideal: 720 } } });
+    const v = await navigator.mediaDevices.getUserMedia({ video: videoConstraints() });
     S.stream.getVideoTracks().forEach((t) => { t.stop(); S.stream.removeTrack(t); });
     S.stream.addTrack(v.getVideoTracks()[0]); $('cam').srcObject = S.stream;
     $('cam').style.transform = S.facing === 'user' ? 'scaleX(-1)' : '';
+    const id = v.getVideoTracks()[0].getSettings()?.deviceId;
+    if (id) { localStorage.setItem('unbreak.camera', id); if ($('camera')) $('camera').value = id; }
   } catch (e) { snack('Could not switch camera'); log('flip failed', e); }
 }
 
 function teardown() {
   S.running = false; clearTimeout(S.finishing); S.finishing = null;
   clearTimeout(S.reconnectTimer); S.reconnectTimer = null; S.openingLive = false;
+  const camSel = $('camera'); if (camSel) { camSel.classList.add('hidden'); camSel.innerHTML = ''; }
   S.timers.forEach(clearInterval); S.timers = [];
   const ws = S.ws; S.ws = null; try { ws?.close(); } catch {}
   try { S.recog?.stop(); } catch {} S.recog = null;
@@ -237,6 +273,8 @@ function resetCards() {
   $('cards').innerHTML = ['manual', 'part'].map((k) => `<div class="card skel" data-card="${k}"><h3>${k === 'manual' ? '📘 Repair guide' : '🔩 Replacement part'}</h3><p class="sk"></p><p class="sk short"></p></div>`).join('');
 }
 function cardHtml(kind, c) {
+  // Hide unverified part guesses (e.g. "Apple Siri Remote") unless the part or object is a battery.
+  if (kind === 'part' && c.verified !== true && !/batter/i.test(`${c.part || ''} ${S.object?.object || ''} ${S.object?.fault || ''}`)) return '';
   const via = `<span class="via ${c.path === 'managed' ? 'managed' : ''}">${esc(c.path === 'managed' ? 'Verified by Managed Agent' : (c.verified ? 'Google Search grounded' : 'Estimate, unverified'))}</span>`;
   const body = kind === 'manual'
     ? `${link(c.title, c.url)}${c.note ? `<small>${esc(c.note)}</small>` : ''}`
@@ -245,23 +283,31 @@ function cardHtml(kind, c) {
 }
 function onObject(o) {
   if (!o?.object) return;
+  const sizeJustArrived = !S.object?.part_size && !!o.part_size;
+  const requery = sizeJustArrived && S.agentsAsked && !S.agentsResized;
   S.object = { ...S.object, ...o };
   $('objchip').textContent = [o.object, o.fault].filter(Boolean).join(' · ');
   $('objchip').classList.remove('hidden');
-  if (S.agentsAsked) return;
+  if (S.agentsAsked && !requery) return;
+  if (requery) S.agentsResized = true;
   S.agentsAsked = true;
-  log('object:', o);
+  log('object:', o, requery ? '(re-query with part_size)' : '');
   const object = `${o.object} — ${o.fault || ''}${o.part_size ? ` (part size read off the object: ${o.part_size})` : ' (part size not read yet)'}`;
   const render = (d, final) => {
     log('agents', final ? 'managed' : 'fast', d);
     for (const kind of ['manual', 'part']) {
       const c = d[kind];
       if (!c || c.error) { log(`agent ${kind} error`, c?.error || d.error); continue; }
-      if (!final && S.cards[kind]?.verified) continue; // never downgrade a verified card
-      if (final && !c.verified && S.cards[kind]) continue; // managed fell back to an estimate: keep what we have
+      // On a part_size re-query, the new part card may replace the old one even if neither is verified.
+      if (!(requery && kind === 'part')) {
+        if (!final && S.cards[kind]?.verified) continue; // never downgrade a verified card
+        if (final && !c.verified && S.cards[kind]) continue; // managed fell back to an estimate: keep what we have
+      }
       S.cards[kind] = c;
+      const html = cardHtml(kind, c);
+      if (!html) continue; // unverified non-battery part: leave the skeleton
       const old = $('cards').querySelector(`[data-card="${kind}"]`);
-      const tmp = document.createElement('div'); tmp.innerHTML = cardHtml(kind, c);
+      const tmp = document.createElement('div'); tmp.innerHTML = html;
       old ? old.replaceWith(tmp.firstChild) : $('cards').appendChild(tmp.firstChild);
       if (!$('sheet').classList.contains('open')) $('badge').classList.remove('hidden');
     }
@@ -270,6 +316,8 @@ function onObject(o) {
   call('fast').then((d) => render(d, false)).catch((e) => log('fast agents failed', e));
   call('managed').then((d) => render(d, true)).catch((e) => log('managed agents failed', e));
 }
+S.onObject = onObject; // audit/debug handle, same as window.__unbreak
+S.caption = caption;
 
 function frameIsDark(v) {
   if (!v.videoWidth) return true;
@@ -320,6 +368,7 @@ async function connectLive() {
   if (S.openingLive) return;
   S.openingLive = true;
   setUi(S.reconnects ? 'reconnecting' : 'connecting');
+  if (S.reconnects) caption('');
   let sess;
   try { sess = await takeToken(); }
   catch (e) { S.openingLive = false; return liveFailed('token failed: ' + e.message); }
@@ -377,7 +426,7 @@ function bindLive(ws, sess, { alreadySetup }) {
       }
       if (sc.outputTranscription?.text) { caption(sc.outputTranscription.text, !S.newTurn); S.newTurn = false; }
       if (sc.inputTranscription?.text) { log('heard:', sc.inputTranscription.text); if (/\bfixed\b/i.test(sc.inputTranscription.text)) requestFinish(); }
-      if (sc.interrupted) { stopPlayback(); setUi('listening'); S.turnEndAt = performance.now(); S.awaitReply = true; }
+      if (sc.interrupted) { stopPlayback(); caption(''); setUi('listening'); S.turnEndAt = performance.now(); S.awaitReply = true; }
       if (sc.turnComplete) { S.newTurn = true; afterPlayback(() => { if (S.ui === 'speaking') setUi('listening'); S.turnEndAt = performance.now(); S.awaitReply = true; }); }
     }
     if (msg.toolCall) {
@@ -433,7 +482,7 @@ function liveFailed(reason, wasReady = false) {
   if (!S.running || S.mode !== 'live') return;
   log('live failed:', reason);
   S.timers.splice(1).forEach(clearInterval); // keep the session timer (index 0)
-  stopPlayback();
+  stopPlayback(); caption('');
   // 5 tries, 1+2+4+8+10s = 25s. Token fetches fail instantly while offline, so the old 3×600ms budget burned in 3.6s.
   if (S.reconnects < 5 && (wasReady || S.reconnects > 0)) {
     const delay = [1000, 2000, 4000, 8000, 10000][S.reconnects];
@@ -492,6 +541,7 @@ function stopPlayback() { S.playing.forEach((s) => { try { s.stop(); } catch {} 
 
 // ---------- SNAPSHOT mode (safety net) ----------
 function startSnapshot() {
+  caption('');
   setUi('snapshot');
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (SR) {
