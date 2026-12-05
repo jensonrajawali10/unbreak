@@ -222,3 +222,7 @@ h1 .grad{color:inherit}
 
 /* keyboard focus: one visible ring for every control */
 button:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid #0B57D0;outline-offset:3px}
+#session .glow{display:none}
+#session .icon,.controls .btn.tonal{background:linear-gradient(180deg,rgba(255,255,255,.82),rgba(255,255,255,.55));color:#1f1f1f;filter:grayscale(1);box-shadow:inset 0 1px 1px rgba(255,255,255,.95),inset 0 -2px 4px rgba(0,0,0,.08),0 0 0 1px rgba(255,255,255,.6),0 4px 14px rgba(0,0,0,.18)}
+.controls{background:linear-gradient(180deg,rgba(255,255,255,.42),rgba(255,255,255,.22));box-shadow:inset 0 1px 1px rgba(255,255,255,.8),0 0 0 1px rgba(255,255,255,.35),0 8px 24px rgba(0,0,0,.2)}
+.controls #stop{background:linear-gradient(180deg,rgba(60,60,60,.92),rgba(20,20,20,.88));color:#fff;box-shadow:inset 0 1px 1px rgba(255,255,255,.35),0 4px 14px rgba(0,0,0,.25)}
