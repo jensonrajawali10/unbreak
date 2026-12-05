@@ -231,9 +231,10 @@ async function fast(kind, object) {
       if (!out.url && src) out.url = src.uri;
       return { ...out, via: `${r.modelUsed} + Google Search grounding`, path: 'fallback', verified: true };
     } catch (e) {
-      if (!/429|RESOURCE_EXHAUSTED/.test(String(e.message))) throw e;
-      groundingBlockedUntil = Date.now() + 10 * 60e3;
-      log('search grounding quota exhausted on this key; using ungrounded fast cards for 10 min');
+      if (/429|RESOURCE_EXHAUSTED/.test(String(e.message))) {
+        groundingBlockedUntil = Date.now() + 10 * 60e3;
+        log('search grounding quota exhausted on this key; using ungrounded fast cards for 10 min');
+      } else log(`grounded ${kind} card failed (${e.message}); using ungrounded estimate for this call`); // e.g. 15s timeout: grounded 3.5-flash takes 12-15s
     }
   }
   const r = await generate({
