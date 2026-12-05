@@ -3,43 +3,96 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#0b0b0f">
-<title>Unbreak</title>
+<meta name="theme-color" content="#0e1013">
+<meta name="description" content="Point your camera at anything broken. Unbreak talks you through the fix, and stops you when you get it wrong.">
+<title>Unbreak · live repair coach</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='9' cy='9' r='6' fill='%234285F4'/%3E%3Ccircle cx='23' cy='9' r='6' fill='%23EA4335'/%3E%3Ccircle cx='9' cy='23' r='6' fill='%23FBBC05'/%3E%3Ccircle cx='23' cy='23' r='6' fill='%2334A853'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto+Flex:opsz,wght@8..144,400..800&display=swap">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<section id="home" class="screen">
-  <h1>Unbreak</h1>
-  <p class="tag">Everything breaks. Unbreak fixes it with you, live.</p>
-  <button id="start" class="big">Start fixing</button>
-  <label class="mode"><input type="checkbox" id="snapMode"> Snapshot mode (backup, if live is flaky)</label>
-  <p class="small">Point your camera at anything broken. Gemini watches, talks you through it, and corrects you as you go.</p>
-</section>
+<!-- LANDING: looks like the product working, flows into the live screen -->
+<main id="home" class="screen">
+  <div class="vf-demo" aria-hidden="true">
+    <div class="vf"><i></i><i></i><i></i><i></i><div class="scan"></div><span class="objchip">Bike chain · slipped off</span></div>
+    <div class="demo-banner stop"><b>Stop.</b> Other side, the smooth edge faces out.</div>
+    <div class="demo-cap">“Lift the chain onto the small cog first.”</div>
+  </div>
+  <section class="hero">
+    <div class="brand"><span class="mark"><i></i><i></i><i></i><i></i></span>Unbreak</div>
+    <h1>Point your camera at anything broken. Unbreak talks you through the fix, and stops you when you get it wrong.</h1>
+    <p class="sub">Works for setting things up too: flat-pack furniture, a new router, a dripping tap.</p>
+    <button id="start" class="btn filled big ripple">Start fixing</button>
+    <ol class="steps">
+      <li><b>1</b>Show it</li><li><b>2</b>Talk to it</li><li><b>3</b>Fix it</li>
+    </ol>
+    <div class="row">
+      <button id="settingsBtn" class="btn tonal small">Voice: <span id="voiceLabel">Kore</span></button>
+      <span class="powered">Powered by Gemini 4 Live + Managed Agents</span>
+    </div>
+  </section>
+  <aside class="qr" aria-label="Open on your phone">
+    <img src="qr.svg" alt="QR code to open Unbreak on your phone" width="132" height="132">
+    <span>Scan to fix with your phone camera</span>
+  </aside>
+</main>
 
-<section id="session" class="screen hidden">
+<!-- LIVE SESSION -->
+<section id="session" class="screen hidden" aria-live="polite">
   <video id="cam" autoplay playsinline muted></video>
-  <div class="topbar">
-    <span id="status" class="pill">connecting…</span>
-    <span id="timer" class="pill">0:00</span>
-  </div>
+  <div class="glow" id="glow" aria-hidden="true"></div>
+  <header class="top">
+    <span class="mark sm"><i></i><i></i><i></i><i></i></span>
+    <span id="state" class="statechip connecting"><span class="dot"></span><span id="stateText">Connecting…</span>
+      <span class="meter" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span></span>
+    <span id="timer" class="chip">0:00</span>
+    <button id="flip" class="icon" aria-label="Flip camera">⟲</button>
+  </header>
+  <div id="banner" class="banner" role="alert"></div>
+  <div id="objchip" class="objchip live hidden"></div>
   <div id="caption" class="caption"></div>
-  <div id="cards" class="cards"></div>
-  <div class="bottombar">
-    <button id="mute" class="round" aria-label="Mute">🎙️</button>
-    <button id="fixed" class="pillbtn">Fixed it ✓</button>
-    <button id="stop" class="round" aria-label="Stop">✕</button>
+  <nav class="controls">
+    <button id="mute" class="icon big" aria-label="Mute microphone">🎙</button>
+    <button id="sheetBtn" class="btn tonal">Guide<span id="badge" class="badge hidden"></span></button>
+    <button id="fixed" class="btn green">Fixed</button>
+    <button id="stop" class="icon big" aria-label="End session">✕</button>
+  </nav>
+  <div id="sheet" class="sheet" role="dialog" aria-label="Repair guide and parts">
+    <div class="handle"></div>
+    <h2>Found while you work</h2>
+    <div id="cards" class="cards">
+      <div class="card skel" data-card="manual"><h3>📘 Repair guide</h3><p class="sk"></p><p class="sk short"></p></div>
+      <div class="card skel" data-card="part"><h3>🔩 Replacement part</h3><p class="sk"></p><p class="sk short"></p></div>
+    </div>
+  </div>
+  <div id="error" class="errorcard hidden" role="alertdialog">
+    <h2 id="errTitle">Camera or mic blocked</h2>
+    <p id="errBody"></p>
+    <div class="row"><button id="retry" class="btn filled">Try again</button><button id="errHome" class="btn tonal">Back</button></div>
   </div>
 </section>
 
+<!-- RESULTS -->
 <section id="results" class="screen hidden">
-  <h1>You fixed it 🎉</h1>
+  <div class="success"><div class="check">✓</div><h1>You fixed it</h1></div>
   <div class="stat"><span>Fixed</span><b id="rWhat">–</b></div>
   <div class="stat"><span>Time</span><b id="rTime">–</b></div>
-  <div class="stat"><span>Saved vs buying new</span><b id="rSaved">–</b></div>
-  <p class="small">Savings are an estimate from Gemini's rough new-price guess.</p>
+  <div class="stat hidden" id="rSavedRow"><span>Saved vs buying new</span><b id="rSaved">–</b></div>
   <div id="rCards" class="cards static"></div>
-  <button id="again" class="big">Fix something else</button>
+  <button id="again" class="btn filled big">Fix something else</button>
 </section>
+
+<!-- settings sheet + snackbar -->
+<div id="settings" class="sheet modal" role="dialog" aria-label="Settings">
+  <div class="handle"></div>
+  <h2>Coach voice</h2>
+  <div id="voices" class="chips"></div>
+  <label class="switch"><input type="checkbox" id="snapMode"><span>Snapshot mode (backup if live video is flaky)</span></label>
+  <button id="settingsDone" class="btn filled">Done</button>
+</div>
+<div id="scrim" class="scrim hidden"></div>
+<div id="snackbar" class="snackbar" role="status"></div>
 <canvas id="frame" class="hidden"></canvas>
 <script src="app.js" type="module"></script>
 </body>

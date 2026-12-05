@@ -8,5 +8,5 @@ KEY_FILE=${KEY_FILE:-/home/box/secrets/gemini_api_key}
 ENV_FLAGS=()
 if [ -s "$KEY_FILE" ]; then ENV_FLAGS=(--set-env-vars "GEMINI_API_KEY=$(tr -d '\n' < "$KEY_FILE")"); fi
 gcloud run deploy unbreak --source . --project "$PROJECT" --region "$REGION" \
-  --allow-unauthenticated --memory 512Mi --timeout 3600 --quiet "${ENV_FLAGS[@]}"
+  --allow-unauthenticated --memory 512Mi --timeout 3600 --min-instances 1 --quiet "${ENV_FLAGS[@]}"
 gcloud run services describe unbreak --project "$PROJECT" --region "$REGION" --format='value(status.url)'
