@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0b0f">
+<title>Unbreak</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<section id="home" class="screen">
+  <h1>Unbreak</h1>
+  <p class="tag">Everything breaks. Unbreak fixes it with you, live.</p>
+  <button id="start" class="big">Start fixing</button>
+  <label class="mode"><input type="checkbox" id="snapMode"> Snapshot mode (backup, if live is flaky)</label>
+  <p class="small">Point your camera at anything broken. Gemini watches, talks you through it, and corrects you as you go.</p>
+</section>
+
+<section id="session" class="screen hidden">
+  <video id="cam" autoplay playsinline muted></video>
+  <div class="topbar">
+    <span id="status" class="pill">connecting…</span>
+    <span id="timer" class="pill">0:00</span>
+  </div>
+  <div id="caption" class="caption"></div>
+  <div id="cards" class="cards"></div>
+  <div class="bottombar">
+    <button id="mute" class="round" aria-label="Mute">🎙️</button>
+    <button id="fixed" class="pillbtn">Fixed it ✓</button>
+    <button id="stop" class="round" aria-label="Stop">✕</button>
+  </div>
+</section>
+
+<section id="results" class="screen hidden">
+  <h1>You fixed it 🎉</h1>
+  <div class="stat"><span>Fixed</span><b id="rWhat">–</b></div>
+  <div class="stat"><span>Time</span><b id="rTime">–</b></div>
+  <div class="stat"><span>Saved vs buying new</span><b id="rSaved">–</b></div>
+  <p class="small">Savings are an estimate from Gemini's rough new-price guess.</p>
+  <div id="rCards" class="cards static"></div>
+  <button id="again" class="big">Fix something else</button>
+</section>
+<canvas id="frame" class="hidden"></canvas>
+<script src="app.js" type="module"></script>
+</body>
+</html>

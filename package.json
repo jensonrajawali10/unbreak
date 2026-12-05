@@ -1,0 +1,20 @@
+{
+  "name": "unbreak",
+  "version": "1.0.0",
+  "description": "Point your phone at anything broken; Gemini fixes it with you, live.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "@google/genai": "^3.7.0",
+    "express": "^5.3.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
