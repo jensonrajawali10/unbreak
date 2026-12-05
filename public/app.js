@@ -270,6 +270,15 @@ function onObject(o) {
   call('managed').then((d) => render(d, true)).catch((e) => log('managed agents failed', e));
 }
 
+function frameIsDark(v) {
+  if (!v.videoWidth) return true;
+  const c = frameIsDark.c || (frameIsDark.c = document.createElement('canvas')); c.width = 32; c.height = 18;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(v, 0, 0, 32, 18);
+  const d = g.getImageData(0, 0, 32, 18).data; let sum = 0;
+  for (let i = 0; i < d.length; i += 4) sum += d[i] + d[i + 1] + d[i + 2];
+  return sum / (d.length / 4) / 3 < 12; // average brightness under ~5%: still black
+}
+
 function grabFrame(maxW = 512, q = 0.65, force = false) {
   const v = $('cam'); if (!v.videoWidth) return null;
   const c = $('frame'); const scale = Math.min(1, maxW / v.videoWidth);
@@ -388,10 +397,13 @@ async function onLiveReady(ws) {
   S.timers.push(setInterval(() => sendFrame(false), 1000));
   if (!S.kicked) {
     S.kicked = true;
-    let tries = 0;
+    const t0 = performance.now(); let camAt = 0;
     const kick = () => {
       if (ws.readyState !== 1) return;
-      if (!$('cam').videoWidth && tries++ < 30) return setTimeout(kick, 80);
+      const waited = performance.now() - t0; const v = $('cam');
+      if (v.videoWidth && !camAt) camAt = performance.now();
+      // wait for the camera to settle (>=800ms of picture, not black) so the first words name the object; give up after 3s
+      if (waited < 3000 && (!camAt || performance.now() - camAt < 800 || frameIsDark(v))) return setTimeout(kick, 100);
       sendFrame(true);
       ws.send(JSON.stringify({ realtimeInput: { text: "I'm pointing my camera at something broken. What is it and what's wrong?" } }));
     };
