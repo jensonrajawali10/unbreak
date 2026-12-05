@@ -1,10 +1,13 @@
 # Unbreak
 
+**▶ Try it live (open on your phone):** https://unbreak-802161411368.asia-southeast1.run.app
+
+**🎬 Demo video (65s):** https://github.com/jensonrajawali10/unbreak/releases/download/demo-v9/unbreak-demo-v10.mp4
+
 Point your phone camera at something broken (or something you're setting up) and a live Gemini voice coach walks you through it, one step at a time, correcting your hands as you go. While you work, two Gemini Managed Agents find the repair manual and the replacement part with a price in SGD.
 
 Built for Google's **Just Build Lah! Gemini 4** hackathon, Singapore, 5 Dec 2026.
 
-**Live:** https://unbreak-802161411368.asia-southeast1.run.app
 
 ## How it works
 
