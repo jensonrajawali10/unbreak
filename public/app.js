@@ -402,10 +402,12 @@ async function onLiveReady(ws) {
       if (ws.readyState !== 1) return;
       const waited = performance.now() - t0; const v = $('cam');
       if (v.videoWidth && !camAt) camAt = performance.now();
-      // wait for the camera to settle (>=800ms of picture, not black) so the first words name the object; give up after 3s
-      if (waited < 3000 && (!camAt || performance.now() - camAt < 800 || frameIsDark(v))) return setTimeout(kick, 100);
-      sendFrame(true);
-      ws.send(JSON.stringify({ realtimeInput: { text: "I'm pointing my camera at something broken. What is it and what's wrong?" } }));
+      // wait for the camera to settle (>=300ms of picture, not black) so the first words name the object; give up after 3s
+      if (waited < 3000 && (!camAt || performance.now() - camAt < 300 || frameIsDark(v))) return setTimeout(kick, 100);
+      // first look = one turn with image + question together, so the model must look before it answers
+      const img = grabFrame(768, 0.85, true);
+      const parts = img ? [{ inlineData: { mimeType: 'image/jpeg', data: img } }, { text: "What is this and what's wrong?" }] : [{ text: "I'm pointing my camera at something. What is it and what's wrong?" }];
+      ws.send(JSON.stringify({ clientContent: { turns: [{ role: 'user', parts }], turnComplete: true } }));
     };
     kick();
   }
