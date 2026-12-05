@@ -17,9 +17,6 @@ const MANAGED_TIMEOUT_MS = Number(process.env.MANAGED_TIMEOUT_MS || 40000);
 // Coach prompt is owned in prompts/coach.txt (loaded once at start; used for Live and snapshot mode).
 const PROMPT_FILE = new URL('./prompts/coach.txt', import.meta.url);
 export const SYSTEM_PROMPT = readFileSync(PROMPT_FILE, 'utf8').trim();
-// Appended in server composition only; prompts/coach.txt is owned by the CTO.
-const COACH_ADDENDUM = '\nMax 1-2 short sentences per turn.';
-const COACH_PROMPT = SYSTEM_PROMPT + COACH_ADDENDUM;
 
 
 const SNAPSHOT_NOTE = '\nIn this mode there are no tools. Instead fill the JSON fields: object, fault and new_price_sgd once you can name the object; fixed=true and summary when it is fixed.';
@@ -114,7 +111,7 @@ app.get('/health', (_q, res) => res.json({ ok: true, key: !!apiKey(), liveModel:
 // token can only run Unbreak's coach on LIVE_MODEL, once, for at most 30 minutes.
 const LIVE_CONFIG = {
   responseModalities: ['AUDIO'],
-  systemInstruction: { parts: [{ text: COACH_PROMPT }] },
+  systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
   tools: TOOLS,
   inputAudioTranscription: {},
   outputAudioTranscription: {},
@@ -178,7 +175,7 @@ app.post('/snapshot', route(async (req) => {
       ],
     }],
     config: {
-      systemInstruction: COACH_PROMPT + SNAPSHOT_NOTE,
+      systemInstruction: SYSTEM_PROMPT + SNAPSHOT_NOTE,
       responseMimeType: 'application/json',
       maxOutputTokens: 2048, // includes thinking tokens on some models; caps runaway output
       responseSchema: {
@@ -195,8 +192,12 @@ app.post('/snapshot', route(async (req) => {
       },
     },
   }, MODEL_TIMEOUT_MS);
-  const out = parseJson(r.text);
-  if (!out?.say && out?.say !== '') throw new Error('snapshot reply was not valid JSON');
+  const raw = (() => { try { return r.text || ''; } catch { return r.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || ''; } })();
+  const out = parseJson(raw);
+  if (!out || (out.say == null && out.say !== '')) {
+    log('snapshot parse fail', r.modelUsed, 'finish=', r.candidates?.[0]?.finishReason, 'chars=', raw.length);
+    throw new Error('snapshot reply was not valid JSON');
+  }
   return { ...out, model: r.modelUsed };
 }));
 

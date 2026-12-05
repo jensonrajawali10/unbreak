@@ -109,60 +109,16 @@ function takeToken() {
   if (p && Date.now() - p.at < 45000 && p.voice === S.voice) return p.promise;
   prefetchToken(); const q = pre; pre = null; return q.promise;
 }
-setInterval(() => { if (!S.running && !warm && !$('home').classList.contains('hidden') && document.visibilityState === 'visible') prefetchToken(); }, 45000);
+setInterval(() => { if (!S.running && !$('home').classList.contains('hidden') && document.visibilityState === 'visible') prefetchToken(); }, 45000);
 const metric = (event, ms) => { log(`[metric] ${event} ${Math.round(ms)}ms`); try { navigator.sendBeacon('/metrics', new Blob([JSON.stringify({ event, ms, mode: S.mode })], { type: 'application/json' })); } catch {} };
 
-// Warm the Live WebSocket on intent (hover/focus/pointerdown). The token is single-use and can only
-// start a session for ~60s, so we open the socket then (that consumes the token) and reuse it on tap.
-let warm = null; // { voice, ws, ready, openedAt, promise }
-function closeWarm() {
-  const w = warm; warm = null;
-  if (w?.ws && w.ws !== S.ws) try { w.ws.close(); } catch {}
-}
-function warmLive() {
-  if ($('snapMode').checked || S.running) return warm?.promise;
-  if (warm && warm.voice === S.voice && warm.ws?.readyState <= 1 && Date.now() - warm.openedAt < 90000) return warm.promise;
-  closeWarm();
-  const openedAt = Date.now();
-  const promise = (async () => {
-    const sess = await takeToken();
-    await new Promise((resolve, reject) => {
-      const ws = new WebSocket(`${sess.wsUrl}?access_token=${encodeURIComponent(sess.token)}`);
-      const t = setTimeout(() => { try { ws.close(); } catch {} reject(new Error('warm setup timeout')); }, 12000);
-      if (warm?.promise !== promise) { try { ws.close(); } catch {} return reject(new Error('warm superseded')); }
-      warm.ws = ws; warm.sess = sess;
-      ws.onopen = () => ws.send(JSON.stringify({ setup: sess.setup }));
-      ws.onerror = () => {};
-      ws.onclose = (e) => {
-        clearTimeout(t);
-        log('warm closed', e.code, e.reason || '');
-        if (warm?.ws === ws) { warm = null; if (!S.running) prefetchToken(); }
-        reject(new Error('warm closed ' + e.code));
-      };
-      ws.onmessage = async (ev) => {
-        const msg = JSON.parse(typeof ev.data === 'string' ? ev.data : await ev.data.text());
-        if (!msg.setupComplete) return;
-        clearTimeout(t);
-        if (warm?.ws !== ws) return;
-        warm.ready = true;
-        log('warm session ready', Date.now() - openedAt + 'ms');
-        resolve(warm);
-      };
-    });
-    return warm;
-  })();
-  warm = { voice: S.voice, ws: null, sess: null, ready: false, openedAt, promise };
-  promise.catch((e) => { log('warm failed', e.message); if (warm?.promise === promise && !warm.ready) closeWarm(); });
-  return promise;
-}
 function ensureAudio() {
   if (!S.audioCtx || S.audioCtx.state === 'closed') S.audioCtx = new AudioContext();
   if (!S.micCtx || S.micCtx.state === 'closed') S.micCtx = new AudioContext();
   S.audioCtx.resume(); S.micCtx.resume();
 }
-$('start').addEventListener('pointerenter', warmLive);
-$('start').addEventListener('focus', warmLive);
-$('start').addEventListener('pointerdown', () => { ensureAudio(); try { speechSynthesis.speak(new SpeechSynthesisUtterance(' ')); } catch {} warmLive(); });
+// Unlock audio on press; the Live socket still opens on the Start tap with a fresh (or just-refreshed) token.
+$('start').addEventListener('pointerdown', () => { ensureAudio(); try { speechSynthesis.speak(new SpeechSynthesisUtterance(' ')); } catch {} });
 
 // ---------- session lifecycle ----------
 $('start').onclick = (e) => startSession(e.currentTarget);
@@ -190,8 +146,7 @@ function expandFrom(btn) { // shared-element feel: the Start pill grows into the
 
 async function startSession(btn) {
   const tapAt = performance.now();
-  const keepWarm = !$('snapMode').checked && warm && (warm.ready || warm.promise);
-  teardown({ keepWarm });
+  teardown();
   S.tapAt = tapAt; S.firstAudioLogged = false; S.lastVoiceAt = 0; S.turnEndAt = 0; S.awaitReply = false; S.lastFrameSig = '';
   S.mode = $('snapMode').checked ? 'snapshot' : 'live';
   Object.assign(S, { object: null, agentsAsked: false, cards: {}, fixedSummary: '', history: [], heard: '', lastSay: '', muted: false, resumeHandle: null, reconnects: 0, ui: '', kicked: false });
@@ -212,19 +167,7 @@ async function startSession(btn) {
   S.running = true; S.startedAt = Date.now();
   S.timers.push(setInterval(() => { $('timer').textContent = fmt(Date.now() - S.startedAt); }, 500));
   startMeter(); keepAwake();
-  if (S.mode === 'snapshot') return startSnapshot();
-  if (await adoptWarm()) return;
-  connectLive();
-}
-
-async function adoptWarm() {
-  if (!warm || warm.voice !== S.voice) return false;
-  try { await warm.promise; } catch { return false; }
-  if (!warm?.ready || warm.ws?.readyState !== 1) return false;
-  const w = warm; warm = null;
-  log('adopting warm session');
-  bindLive(w.ws, w.sess, { alreadySetup: true });
-  return true;
+  S.mode === 'live' ? connectLive() : startSnapshot();
 }
 
 function permissionError(e) {
@@ -254,12 +197,10 @@ async function flipCamera() {
   } catch (e) { snack('Could not switch camera'); log('flip failed', e); }
 }
 
-function teardown({ keepWarm = false } = {}) {
+function teardown() {
   S.running = false; clearTimeout(S.finishing); S.finishing = null;
   S.timers.forEach(clearInterval); S.timers = [];
-  const ws = S.ws; S.ws = null;
-  if (ws && !(keepWarm && warm && ws === warm.ws)) try { ws.close(); } catch {}
-  if (!keepWarm) closeWarm();
+  const ws = S.ws; S.ws = null; try { ws?.close(); } catch {}
   try { S.recog?.stop(); } catch {} S.recog = null;
   S.analyser = null; // keep AudioContexts open so the worklet and unlock survive the next Start
   stopPlayback(); try { speechSynthesis.cancel(); } catch {}
