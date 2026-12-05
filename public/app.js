@@ -250,7 +250,7 @@ function onObject(o) {
   if (S.agentsAsked) return;
   S.agentsAsked = true;
   log('object:', o);
-  const object = `${o.object} — ${o.fault || ''}`;
+  const object = `${o.object} — ${o.fault || ''}${o.part_size ? ` (part size read off the object: ${o.part_size})` : ' (part size not read yet)'}`;
   const render = (d, final) => {
     log('agents', final ? 'managed' : 'fast', d);
     for (const kind of ['manual', 'part']) {
@@ -498,7 +498,7 @@ function startSnapshot() {
       const d = await r.json(); if (!r.ok) throw new Error(d.error);
       lastReply = Date.now();
       if (said) S.history.push({ role: 'user', text: said });
-      if (d.object) onObject({ object: d.object, fault: d.fault, new_price_sgd: d.new_price_sgd });
+      if (d.object) onObject({ object: d.object, fault: d.fault, new_price_sgd: d.new_price_sgd, part_size: d.part_size });
       if (d.say && d.say !== S.lastSay) { S.lastSay = d.say; S.history.push({ role: 'coach', text: d.say }); speak(d.say); }
       else setUi('snapshot');
       if (d.fixed || /\bfixed\b/i.test(said)) requestFinish(d.summary || undefined);

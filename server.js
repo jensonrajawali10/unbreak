@@ -32,6 +32,7 @@ const TOOLS = [{
           object: { type: 'STRING', description: 'Make and model, or best description, e.g. "Brompton folding bike chain"' },
           fault: { type: 'STRING', description: 'Likely fault or setup/assembly job, e.g. "chain slipped off rear sprocket" or "first-time router setup"' },
           new_price_sgd: { type: 'NUMBER', description: 'Rough price in SGD to buy a new one of this object' },
+          part_size: { type: 'STRING', description: 'Exact size/spec of the replacement part as read off the object, e.g. "AA" or "CR2032". Leave out if you have not read it; never guess.' },
         },
         required: ['object', 'fault'],
       },
@@ -185,6 +186,7 @@ app.post('/snapshot', route(async (req) => {
           object: { type: 'STRING' },
           fault: { type: 'STRING' },
           new_price_sgd: { type: 'NUMBER' },
+          part_size: { type: 'STRING', description: 'Replacement part size as read off the object (e.g. "AA"); omit if not read. Never guess.' },
           fixed: { type: 'BOOLEAN' },
           summary: { type: 'STRING', description: 'Max 12 words. Only when fixed.' },
         },
@@ -207,7 +209,7 @@ const JSON_SHAPES = {
 };
 const TASKS = {
   manual: (o) => `Find the official manual or the best step-by-step repair guide for: ${o}. Prefer the manufacturer or iFixit. Return ONLY JSON ${JSON_SHAPES.manual} with a real working URL you found.`,
-  part: (o) => `Find the replacement part needed to fix: ${o}. Prefer a seller that ships to Singapore (Lazada, Shopee, Amazon SG, or the brand store). Also find what it costs to buy the whole item new (new_price_sgd, new_url). Return ONLY JSON ${JSON_SHAPES.part} with prices in SGD and real URLs you found; use null for anything you could not find.`,
+  part: (o) => `Find the replacement part needed to fix: ${o}. Prefer a seller that ships to Singapore (Lazada, Shopee, Amazon SG, or the brand store). Also find what it costs to buy the whole item new (new_price_sgd, new_url). Only use a part size or spec if it is stated above as read off the object; never infer it from the model name. If the fault involves batteries and no size is stated as read off the object, the part is the batteries: set part to exactly "AA or AAA battery, check the label", and never name one battery size anywhere, including note. Return ONLY JSON ${JSON_SHAPES.part} with prices in SGD and real URLs you found; use null for anything you could not find.`,
 };
 const parseJson = (t) => JSON.parse((t || '').match(/\{[\s\S]*\}/)?.[0] || 'null');
 
