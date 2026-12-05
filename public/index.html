@@ -17,9 +17,9 @@
 <!-- LANDING: looks like the product working, flows into the live screen -->
 <main id="home" class="screen">
   <div class="vf-demo" aria-hidden="true">
-    <div class="vf"><i></i><i></i><i></i><i></i><div class="scan"></div><span class="objchip">Bike chain · slipped off</span></div>
-    <div class="demo-banner stop"><b>Stop.</b> Other side, the smooth edge faces out.</div>
-    <div class="demo-cap">“Lift the chain onto the small cog first.”</div>
+    <div class="vf"><i></i><i></i><i></i><i></i><div class="scan"></div><span class="objchip">TV remote · dead batteries</span></div>
+    <div class="demo-banner stop"><b>Stop.</b> Flip that battery around.</div>
+    <div class="demo-cap">“Match the plus end to the plus marking.”</div>
   </div>
   <section class="hero">
     <div class="brand"><span class="mark"><i></i><i></i><i></i><i></i></span>Unbreak</div>
@@ -30,7 +30,7 @@
       <li><b>1</b>Show it</li><li><b>2</b>Talk to it</li><li><b>3</b>Fix it</li>
     </ol>
     <div class="row">
-      <button id="settingsBtn" class="btn tonal small">Voice: <span id="voiceLabel">Kore</span></button>
+      <button id="settingsBtn" class="btn tonal small">Voice</button>
       <span class="powered">Powered by Gemini 4 Live + Managed Agents</span>
     </div>
   </section>
@@ -49,6 +49,7 @@
     <span id="state" class="statechip connecting"><span class="dot"></span><span id="stateText">Connecting…</span>
       <span class="meter" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span></span>
     <span id="timer" class="chip">0:00</span>
+    <select id="camera" class="camsel hidden" aria-label="Camera"></select>
     <button id="flip" class="icon" aria-label="Flip camera">⟲</button>
   </header>
   <div id="banner" class="banner" role="alert"></div>

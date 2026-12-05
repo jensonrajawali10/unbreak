@@ -77,13 +77,12 @@ document.addEventListener('pointerdown', (e) => {
 // ---------- settings: voice + snapshot toggle ----------
 fetch('/voices').then((r) => r.json()).then(({ voices, default: def }) => {
   if (!voices.includes(S.voice)) S.voice = def;
-  $('voiceLabel').textContent = S.voice;
   $('voices').innerHTML = voices.map((v) => `<button aria-pressed="${v === S.voice}" data-v="${v}">${v}</button>`).join('');
   prefetchToken();
 }).catch(() => prefetchToken());
 $('voices').onclick = (e) => {
   const v = e.target.dataset?.v; if (!v) return;
-  S.voice = v; localStorage.setItem('unbreak.voice', v); $('voiceLabel').textContent = v; prefetchToken();
+  S.voice = v; localStorage.setItem('unbreak.voice', v); prefetchToken();
   for (const b of $('voices').children) b.setAttribute('aria-pressed', b.dataset.v === v);
 };
 $('snapMode').checked = localStorage.getItem('unbreak.snap') === '1';
@@ -149,7 +148,7 @@ async function startSession(btn) {
   teardown();
   S.tapAt = tapAt; S.firstAudioLogged = false; S.lastVoiceAt = 0; S.turnEndAt = 0; S.awaitReply = false; S.lastFrameSig = '';
   S.mode = $('snapMode').checked ? 'snapshot' : 'live';
-  Object.assign(S, { object: null, agentsAsked: false, agentsResized: false, cards: {}, fixedSummary: '', history: [], heard: '', lastSay: '', muted: false, resumeHandle: null, reconnects: 0, ui: '', kicked: false });
+  Object.assign(S, { object: null, agentsAsked: false, agentsResized: false, agentsGen: 0, cards: {}, fixedSummary: '', history: [], heard: '', lastSay: '', muted: false, resumeHandle: null, reconnects: 0, ui: '', kicked: false });
   resetCards(); caption(''); $('objchip').classList.add('hidden'); $('error').classList.add('hidden'); $('session').classList.remove('has-error'); $('badge').classList.add('hidden');
   $('mute').classList.remove('off'); $('mute').textContent = '🎙';
   expandFrom(btn);
@@ -293,22 +292,26 @@ function onObject(o) {
   S.agentsAsked = true;
   log('object:', o, requery ? '(re-query with part_size)' : '');
   const object = `${o.object} — ${o.fault || ''}${o.part_size ? ` (part size read off the object: ${o.part_size})` : ' (part size not read yet)'}`;
+  S.agentsGen = (S.agentsGen || 0) + 1;
+  const gen = S.agentsGen;
   const render = (d, final) => {
     log('agents', final ? 'managed' : 'fast', d);
     for (const kind of ['manual', 'part']) {
       const c = d[kind];
       if (!c || c.error) { log(`agent ${kind} error`, c?.error || d.error); continue; }
+      if (kind === 'part' && gen !== S.agentsGen) continue; // stale: a newer part_size query has already started
       // On a part_size re-query, the new part card may replace the old one even if neither is verified.
       if (!(requery && kind === 'part')) {
         if (!final && S.cards[kind]?.verified) continue; // never downgrade a verified card
         if (final && !c.verified && S.cards[kind]) continue; // managed fell back to an estimate: keep what we have
       }
       S.cards[kind] = c;
-      const html = cardHtml(kind, c);
-      if (!html) continue; // unverified non-battery part: leave the skeleton
-      const old = $('cards').querySelector(`[data-card="${kind}"]`);
+      let html = cardHtml(kind, c);
+      if (!html && kind === 'part') html = '<div class="card quiet" data-card="part"><h3>🔩 Replacement part</h3><p>No confirmed part yet</p></div>';
+      if (!html) continue;
+      const oldEl = $('cards').querySelector(`[data-card="${kind}"]`);
       const tmp = document.createElement('div'); tmp.innerHTML = html;
-      old ? old.replaceWith(tmp.firstChild) : $('cards').appendChild(tmp.firstChild);
+      oldEl ? oldEl.replaceWith(tmp.firstChild) : $('cards').appendChild(tmp.firstChild);
       if (!$('sheet').classList.contains('open')) $('badge').classList.remove('hidden');
     }
   };
