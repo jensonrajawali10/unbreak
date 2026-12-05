@@ -199,6 +199,7 @@ async function flipCamera() {
 
 function teardown() {
   S.running = false; clearTimeout(S.finishing); S.finishing = null;
+  clearTimeout(S.reconnectTimer); S.reconnectTimer = null; S.openingLive = false;
   S.timers.forEach(clearInterval); S.timers = [];
   const ws = S.ws; S.ws = null; try { ws?.close(); } catch {}
   try { S.recog?.stop(); } catch {} S.recog = null;
@@ -316,10 +317,13 @@ function startMeter() {
 
 // ---------- LIVE mode ----------
 async function connectLive() {
+  if (S.openingLive) return;
+  S.openingLive = true;
   setUi(S.reconnects ? 'reconnecting' : 'connecting');
   let sess;
   try { sess = await takeToken(); }
-  catch (e) { return liveFailed('token failed: ' + e.message); }
+  catch (e) { S.openingLive = false; return liveFailed('token failed: ' + e.message); }
+  S.openingLive = false;
   if (!S.running) return;
   const ws = new WebSocket(`${sess.wsUrl}?access_token=${encodeURIComponent(sess.token)}`);
   bindLive(ws, sess, { alreadySetup: false });
@@ -391,7 +395,8 @@ function bindLive(ws, sess, { alreadySetup }) {
 }
 
 async function onLiveReady(ws) {
-  setUi('listening');
+  // Don't say Listening until the coach's first audio; the socket is ready ~1s earlier.
+  setUi(S.firstAudioLogged ? 'listening' : 'thinking');
   if (S.reconnects) snack('Reconnected'); S.reconnects = 0;
   await startMicStream(ws);
   const sendFrame = (force) => { const f = grabFrame(512, 0.65, force); if (f && ws.readyState === 1) ws.send(JSON.stringify({ realtimeInput: { video: { mimeType: 'image/jpeg', data: f } } })); };
@@ -429,15 +434,27 @@ function liveFailed(reason, wasReady = false) {
   log('live failed:', reason);
   S.timers.splice(1).forEach(clearInterval); // keep the session timer (index 0)
   stopPlayback();
-  if (S.reconnects < 3 && (wasReady || S.reconnects > 0)) {
+  // 5 tries, 1+2+4+8+10s = 25s. Token fetches fail instantly while offline, so the old 3×600ms budget burned in 3.6s.
+  if (S.reconnects < 5 && (wasReady || S.reconnects > 0)) {
+    const delay = [1000, 2000, 4000, 8000, 10000][S.reconnects];
     S.reconnects++; setUi('reconnecting');
     if (S.reconnects === 2) S.resumeHandle = null; // a stale handle may be the problem; start fresh
-    setTimeout(() => S.running && connectLive(), 600 * S.reconnects);
+    clearTimeout(S.reconnectTimer);
+    S.reconnectTimer = setTimeout(() => S.running && S.mode === 'live' && connectLive(), delay);
     return;
   }
   snack('Live voice unavailable, switched to snapshot mode');
   S.mode = 'snapshot'; startSnapshot();
 }
+window.addEventListener('online', () => {
+  if (!S.running || S.mode !== 'live' || !S.reconnects) return;
+  if (S.ws?.readyState === 1) return;
+  log('online: retrying live');
+  clearTimeout(S.reconnectTimer);
+  const old = S.ws; S.ws = null; try { old?.close(); } catch {}
+  setUi('reconnecting');
+  connectLive();
+});
 
 const WORKLET = `class P extends AudioWorkletProcessor{constructor(){super();this.buf=[];this.ratio=sampleRate/16000;this.pos=0}
 process(i){const ch=i[0]&&i[0][0];if(!ch)return true;
