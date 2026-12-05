@@ -18,7 +18,7 @@ echo "$s" | grep -q 'AIza' && check "/session does not leak API key" no "raw key
 
 for mode in fast managed; do
   t0=$(date +%s)
-  a=$(curl -s -m 90 -X POST "$URL/agents" -H 'content-type: application/json' -d "{\"object\":\"$OBJ\",\"mode\":\"$mode\"}")
+  a=$(curl -s -m 130 -X POST "$URL/agents" -H 'content-type: application/json' -d "{\"object\":\"$OBJ\",\"mode\":\"$mode\"}")
   dt=$(( $(date +%s) - t0 ))
   echo "  agents($mode) ${dt}s: ${a:0:600}"
   echo "$a" | grep -q "\"manual\"" && echo "$a" | grep -q "\"part\"" && ! echo "$a" | grep -q "\"error\"" && check "/agents $mode returns manual + part" ok || check "/agents $mode returns manual + part" no "${a:0:200}"

@@ -6,15 +6,21 @@ import { readFileSync } from 'node:fs';
 
 const PORT = process.env.PORT || 8080;
 const LIVE_MODEL = process.env.LIVE_MODEL || 'gemini-4-live';
-const FLASH_MODEL = process.env.FLASH_MODEL || 'gemini-4-hydrogen';
+// Vertex (CTO, 5 Dec): gemini-4-hydrogen 429s in ~250ms; gemini-3.8-flash hangs >25s; gemini-3.5-flash is the
+// healthy model (~12s with search on location=global). 3.8 is dropped. Hydrogen is last and skipped while in 429 cooldown.
+const FALLBACK_MODELS = (process.env.FALLBACK_MODELS || 'gemini-3.5-flash,gemini-4-hydrogen').split(',').map((m) => m.trim()).filter(Boolean);
+const FLASH_MODEL = process.env.FLASH_MODEL || FALLBACK_MODELS[0];
+const MODEL_TIMEOUT_MS = Number(process.env.MODEL_TIMEOUT_MS || 15000);
 const MANAGED_AGENT = process.env.MANAGED_AGENT || 'antigravity-preview-09-2026';
 const MANAGED_TIMEOUT_MS = Number(process.env.MANAGED_TIMEOUT_MS || 40000);
-// Tried in order when a model is overloaded (503) or out of quota (429).
-const FALLBACK_MODELS = [FLASH_MODEL, ...(process.env.FALLBACK_MODELS || 'gemini-3.8-flash,gemini-3.5-flash').split(',')];
 
 // Coach prompt is owned in prompts/coach.txt (loaded once at start; used for Live and snapshot mode).
 const PROMPT_FILE = new URL('./prompts/coach.txt', import.meta.url);
 export const SYSTEM_PROMPT = readFileSync(PROMPT_FILE, 'utf8').trim();
+// Appended in server composition only; prompts/coach.txt is owned by the CTO.
+const COACH_ADDENDUM = '\nMax 1-2 short sentences per turn.';
+const COACH_PROMPT = SYSTEM_PROMPT + COACH_ADDENDUM;
+
 
 const SNAPSHOT_NOTE = '\nIn this mode there are no tools. Instead fill the JSON fields: object, fault and new_price_sgd once you can name the object; fixed=true and summary when it is fixed.';
 
@@ -81,10 +87,10 @@ const route = (fn) => async (req, res) => {
 
 // One model attempt is capped at timeoutMs; an overloaded model hangs rather than erroring.
 const cooldown = new Map(); // model -> time until which we skip it after a 429
-async function generate(params, timeoutMs = 20000) {
+async function generate(params, timeoutMs = MODEL_TIMEOUT_MS) {
   let last;
   for (const model of FALLBACK_MODELS) {
-    if ((cooldown.get(model) || 0) > Date.now()) continue; // recently 429'd: don't spend a call on it
+    if ((cooldown.get(model) || 0) > Date.now()) { log(`model ${model} skipped (429 cooldown)`); continue; }
     try {
       const config = { ...params.config, abortSignal: AbortSignal.timeout(timeoutMs) };
       const t0 = Date.now();
@@ -102,13 +108,13 @@ async function generate(params, timeoutMs = 20000) {
   throw last || new Error('all models cooling down after 429s; try again in a few minutes');
 }
 
-app.get('/health', (_q, res) => res.json({ ok: true, key: !!apiKey(), liveModel: LIVE_MODEL, flashModel: FLASH_MODEL }));
+app.get('/health', (_q, res) => res.json({ ok: true, key: !!apiKey(), liveModel: LIVE_MODEL, flashModel: FLASH_MODEL, fallbackModels: FALLBACK_MODELS }));
 
 // The Live session config lives on the server. The token is locked to it, so a leaked
 // token can only run Unbreak's coach on LIVE_MODEL, once, for at most 30 minutes.
 const LIVE_CONFIG = {
   responseModalities: ['AUDIO'],
-  systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+  systemInstruction: { parts: [{ text: COACH_PROMPT }] },
   tools: TOOLS,
   inputAudioTranscription: {},
   outputAudioTranscription: {},
@@ -117,7 +123,9 @@ const LIVE_CONFIG = {
   // Fast turn-taking: end the user's turn after ~300 ms of silence.
   realtimeInputConfig: { automaticActivityDetection: { endOfSpeechSensitivity: 'END_SENSITIVITY_HIGH', silenceDurationMs: 300, prefixPaddingMs: 100 } },
   ...(process.env.LIVE_THINKING_OFF === '0' ? {} : { thinkingConfig: { thinkingLevel: process.env.LIVE_THINKING_LEVEL || 'MINIMAL' } }),
+  maxOutputTokens: Number(process.env.LIVE_MAX_OUTPUT_TOKENS || 512),
 };
+
 
 // Voices offered in the picker. Validated here so the token can only lock an allowed voice.
 export const VOICES = ['Kore', 'Puck', 'Charon', 'Aoede'];
@@ -146,13 +154,13 @@ app.post('/session', route(async (req) => {
     },
   });
   callLog('studio-auth_tokens', LIVE_MODEL, 200, Date.now() - tt);
-  const { responseModalities, speechConfig, thinkingConfig, ...rest } = config;
+  const { responseModalities, speechConfig, thinkingConfig, maxOutputTokens, ...rest } = config;
   return {
     token: token.name,
     voice,
     wsUrl: 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained',
     // Same config in raw WebSocket shape; the locked token config wins on any mismatch.
-    setup: { model: `models/${LIVE_MODEL}`, generationConfig: { responseModalities, speechConfig, ...(thinkingConfig ? { thinkingConfig } : {}) }, ...rest },
+    setup: { model: `models/${LIVE_MODEL}`, generationConfig: { responseModalities, speechConfig, ...(thinkingConfig ? { thinkingConfig } : {}), ...(maxOutputTokens ? { maxOutputTokens } : {}) }, ...rest },
   };
 }));
 
@@ -170,7 +178,7 @@ app.post('/snapshot', route(async (req) => {
       ],
     }],
     config: {
-      systemInstruction: SYSTEM_PROMPT + SNAPSHOT_NOTE,
+      systemInstruction: COACH_PROMPT + SNAPSHOT_NOTE,
       responseMimeType: 'application/json',
       maxOutputTokens: 2048, // includes thinking tokens on some models; caps runaway output
       responseSchema: {
@@ -186,7 +194,7 @@ app.post('/snapshot', route(async (req) => {
         required: ['say'],
       },
     },
-  }, 12000);
+  }, MODEL_TIMEOUT_MS);
   const out = parseJson(r.text);
   if (!out?.say && out?.say !== '') throw new Error('snapshot reply was not valid JSON');
   return { ...out, model: r.modelUsed };
@@ -214,12 +222,7 @@ let groundingBlockedUntil = 0; // this key has hit Search-grounding quota (429);
 async function fast(kind, object) {
   if (Date.now() > groundingBlockedUntil) {
     try {
-      // Single attempt: Search-grounding quota is per key, so other models would 429 too.
-      const t0 = Date.now();
-      const r = await gen().models.generateContent({ model: FLASH_MODEL, contents: TASKS[kind](object), config: { tools: [{ googleSearch: {} }], abortSignal: AbortSignal.timeout(20000) } })
-        .catch((e) => { callLog(USE_VERTEX ? 'vertex' : 'studio', FLASH_MODEL + '+search', String(e.message).match(/"code":\s*(\d+)/)?.[1] || e.name, Date.now() - t0); throw e; });
-      callLog(USE_VERTEX ? 'vertex' : 'studio', FLASH_MODEL + '+search', 200, Date.now() - t0);
-      r.modelUsed = FLASH_MODEL;
+      const r = await generate({ contents: TASKS[kind](object), config: { tools: [{ googleSearch: {} }] } }, MODEL_TIMEOUT_MS);
       const out = parseJson(r.text) || {};
       const src = r.candidates?.[0]?.groundingMetadata?.groundingChunks?.find((c) => c.web?.uri)?.web;
       if (!out.url && src) out.url = src.uri;
@@ -233,7 +236,7 @@ async function fast(kind, object) {
   const r = await generate({
     contents: `${TASKS[kind](object)} You cannot browse right now: give your best-known answer, a search phrase in "query", and leave url empty if unsure. Return ONLY JSON.`,
     config: { responseMimeType: 'application/json' },
-  }, 12000);
+  }, MODEL_TIMEOUT_MS);
   const out = parseJson(r.text) || {};
   const query = out.query || out.part || out.title || object;
   if (!/^https?:\/\//.test(out.url || '')) out.url = SEARCH_URL[kind](query);

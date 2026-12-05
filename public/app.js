@@ -4,7 +4,7 @@
 // UI state is one value (S.ui) rendered by setUi(); everything else is plain session data.
 const $ = (id) => document.getElementById(id);
 const log = (...a) => console.log('[unbreak]', ...a);
-const UI_TEXT = { connecting: 'Connecting…', listening: 'Listening', speaking: 'Coach speaking', reconnecting: 'Reconnecting…', snapshot: 'Snapshot mode', error: 'Error' };
+const UI_TEXT = { connecting: 'Connecting…', listening: 'Listening', speaking: 'Coach speaking', reconnecting: 'Reconnecting…', snapshot: 'Snapshot mode', thinking: 'Looking…', error: 'Error' };
 
 const S = {
   mode: 'live', running: false, startedAt: 0, muted: false, ui: 'connecting',
@@ -109,8 +109,60 @@ function takeToken() {
   if (p && Date.now() - p.at < 45000 && p.voice === S.voice) return p.promise;
   prefetchToken(); const q = pre; pre = null; return q.promise;
 }
-setInterval(() => { if (!S.running && !$('home').classList.contains('hidden') && document.visibilityState === 'visible') prefetchToken(); }, 45000);
+setInterval(() => { if (!S.running && !warm && !$('home').classList.contains('hidden') && document.visibilityState === 'visible') prefetchToken(); }, 45000);
 const metric = (event, ms) => { log(`[metric] ${event} ${Math.round(ms)}ms`); try { navigator.sendBeacon('/metrics', new Blob([JSON.stringify({ event, ms, mode: S.mode })], { type: 'application/json' })); } catch {} };
+
+// Warm the Live WebSocket on intent (hover/focus/pointerdown). The token is single-use and can only
+// start a session for ~60s, so we open the socket then (that consumes the token) and reuse it on tap.
+let warm = null; // { voice, ws, ready, openedAt, promise }
+function closeWarm() {
+  const w = warm; warm = null;
+  if (w?.ws && w.ws !== S.ws) try { w.ws.close(); } catch {}
+}
+function warmLive() {
+  if ($('snapMode').checked || S.running) return warm?.promise;
+  if (warm && warm.voice === S.voice && warm.ws?.readyState <= 1 && Date.now() - warm.openedAt < 90000) return warm.promise;
+  closeWarm();
+  const openedAt = Date.now();
+  const promise = (async () => {
+    const sess = await takeToken();
+    await new Promise((resolve, reject) => {
+      const ws = new WebSocket(`${sess.wsUrl}?access_token=${encodeURIComponent(sess.token)}`);
+      const t = setTimeout(() => { try { ws.close(); } catch {} reject(new Error('warm setup timeout')); }, 12000);
+      if (warm?.promise !== promise) { try { ws.close(); } catch {} return reject(new Error('warm superseded')); }
+      warm.ws = ws; warm.sess = sess;
+      ws.onopen = () => ws.send(JSON.stringify({ setup: sess.setup }));
+      ws.onerror = () => {};
+      ws.onclose = (e) => {
+        clearTimeout(t);
+        log('warm closed', e.code, e.reason || '');
+        if (warm?.ws === ws) { warm = null; if (!S.running) prefetchToken(); }
+        reject(new Error('warm closed ' + e.code));
+      };
+      ws.onmessage = async (ev) => {
+        const msg = JSON.parse(typeof ev.data === 'string' ? ev.data : await ev.data.text());
+        if (!msg.setupComplete) return;
+        clearTimeout(t);
+        if (warm?.ws !== ws) return;
+        warm.ready = true;
+        log('warm session ready', Date.now() - openedAt + 'ms');
+        resolve(warm);
+      };
+    });
+    return warm;
+  })();
+  warm = { voice: S.voice, ws: null, sess: null, ready: false, openedAt, promise };
+  promise.catch((e) => { log('warm failed', e.message); if (warm?.promise === promise && !warm.ready) closeWarm(); });
+  return promise;
+}
+function ensureAudio() {
+  if (!S.audioCtx || S.audioCtx.state === 'closed') S.audioCtx = new AudioContext();
+  if (!S.micCtx || S.micCtx.state === 'closed') S.micCtx = new AudioContext();
+  S.audioCtx.resume(); S.micCtx.resume();
+}
+$('start').addEventListener('pointerenter', warmLive);
+$('start').addEventListener('focus', warmLive);
+$('start').addEventListener('pointerdown', () => { ensureAudio(); try { speechSynthesis.speak(new SpeechSynthesisUtterance(' ')); } catch {} warmLive(); });
 
 // ---------- session lifecycle ----------
 $('start').onclick = (e) => startSession(e.currentTarget);
@@ -138,17 +190,17 @@ function expandFrom(btn) { // shared-element feel: the Start pill grows into the
 
 async function startSession(btn) {
   const tapAt = performance.now();
-  teardown();
-  S.tapAt = tapAt; S.firstAudioLogged = false; S.lastVoiceAt = 0; S.turnEndAt = 0; S.awaitReply = false;
+  const keepWarm = !$('snapMode').checked && warm && (warm.ready || warm.promise);
+  teardown({ keepWarm });
+  S.tapAt = tapAt; S.firstAudioLogged = false; S.lastVoiceAt = 0; S.turnEndAt = 0; S.awaitReply = false; S.lastFrameSig = '';
   S.mode = $('snapMode').checked ? 'snapshot' : 'live';
   Object.assign(S, { object: null, agentsAsked: false, cards: {}, fixedSummary: '', history: [], heard: '', lastSay: '', muted: false, resumeHandle: null, reconnects: 0, ui: '', kicked: false });
   resetCards(); caption(''); $('objchip').classList.add('hidden'); $('error').classList.add('hidden'); $('session').classList.remove('has-error'); $('badge').classList.add('hidden');
   $('mute').classList.remove('off'); $('mute').textContent = '🎙';
   expandFrom(btn);
   show('session'); setUi('connecting');
-  // All permissions and audio unlocks happen inside this one tap (iOS needs the gesture).
-  S.audioCtx = new AudioContext(); S.micCtx = new AudioContext();
-  S.audioCtx.resume(); S.micCtx.resume();
+  // Permissions and audio unlock must happen in this gesture (iOS). AudioContext is reused across sessions.
+  ensureAudio();
   try { speechSynthesis.speak(new SpeechSynthesisUtterance(' ')); } catch {}
   try {
     S.stream = await navigator.mediaDevices.getUserMedia({
@@ -160,7 +212,19 @@ async function startSession(btn) {
   S.running = true; S.startedAt = Date.now();
   S.timers.push(setInterval(() => { $('timer').textContent = fmt(Date.now() - S.startedAt); }, 500));
   startMeter(); keepAwake();
-  S.mode === 'live' ? connectLive() : startSnapshot();
+  if (S.mode === 'snapshot') return startSnapshot();
+  if (await adoptWarm()) return;
+  connectLive();
+}
+
+async function adoptWarm() {
+  if (!warm || warm.voice !== S.voice) return false;
+  try { await warm.promise; } catch { return false; }
+  if (!warm?.ready || warm.ws?.readyState !== 1) return false;
+  const w = warm; warm = null;
+  log('adopting warm session');
+  bindLive(w.ws, w.sess, { alreadySetup: true });
+  return true;
 }
 
 function permissionError(e) {
@@ -190,12 +254,14 @@ async function flipCamera() {
   } catch (e) { snack('Could not switch camera'); log('flip failed', e); }
 }
 
-function teardown() {
+function teardown({ keepWarm = false } = {}) {
   S.running = false; clearTimeout(S.finishing); S.finishing = null;
   S.timers.forEach(clearInterval); S.timers = [];
-  const ws = S.ws; S.ws = null; try { ws?.close(); } catch {}
+  const ws = S.ws; S.ws = null;
+  if (ws && !(keepWarm && warm && ws === warm.ws)) try { ws.close(); } catch {}
+  if (!keepWarm) closeWarm();
   try { S.recog?.stop(); } catch {} S.recog = null;
-  try { S.micCtx?.close(); } catch {} S.micCtx = null; S.analyser = null;
+  S.analyser = null; // keep AudioContexts open so the worklet and unlock survive the next Start
   stopPlayback(); try { speechSynthesis.cancel(); } catch {}
   S.stream?.getTracks().forEach((t) => t.stop()); S.stream = null;
   try { S.wakeLock?.release(); } catch {} S.wakeLock = null;
@@ -263,12 +329,16 @@ function onObject(o) {
   call('managed').then((d) => render(d, true)).catch((e) => log('managed agents failed', e));
 }
 
-function grabFrame(maxW = 512, q = 0.65) {
+function grabFrame(maxW = 512, q = 0.65, force = false) {
   const v = $('cam'); if (!v.videoWidth) return null;
   const c = $('frame'); const scale = Math.min(1, maxW / v.videoWidth);
   c.width = Math.round(v.videoWidth * scale); c.height = Math.round(v.videoHeight * scale);
   c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
-  return c.toDataURL('image/jpeg', q).split(',')[1];
+  const data = c.toDataURL('image/jpeg', q).split(',')[1];
+  const sig = `${data.length}:${data.slice(100, 130)}${data.slice(-24)}`;
+  if (!force && sig === S.lastFrameSig) return null; // unchanged frame: don't spend the uplink
+  S.lastFrameSig = sig;
+  return data;
 }
 
 // ---------- mic level meter (both modes) ----------
@@ -298,22 +368,33 @@ function startMeter() {
 async function connectLive() {
   setUi(S.reconnects ? 'reconnecting' : 'connecting');
   let sess;
-  try {
-    sess = await takeToken();
-  } catch (e) { return liveFailed('token failed: ' + e.message); }
+  try { sess = await takeToken(); }
+  catch (e) { return liveFailed('token failed: ' + e.message); }
   if (!S.running) return;
-  let ready = false;
   const ws = new WebSocket(`${sess.wsUrl}?access_token=${encodeURIComponent(sess.token)}`);
+  bindLive(ws, sess, { alreadySetup: false });
+}
+
+function bindLive(ws, sess, { alreadySetup }) {
   S.ws = ws;
-  const setupTimer = setTimeout(() => { if (!ready) { log('setup timeout'); try { ws.close(); } catch {} } }, 12000);
-  ws.onopen = () => {
-    const setup = { ...sess.setup };
-    if (S.resumeHandle) setup.sessionResumption = { handle: S.resumeHandle };
-    ws.send(JSON.stringify({ setup }));
-  };
+  let ready = alreadySetup;
+  const setupTimer = alreadySetup ? null : setTimeout(() => { if (!ready) { log('setup timeout'); try { ws.close(); } catch {} } }, 12000);
+  if (!alreadySetup) {
+    if (ws.readyState === 1) {
+      const setup = { ...sess.setup };
+      if (S.resumeHandle) setup.sessionResumption = { handle: S.resumeHandle };
+      ws.send(JSON.stringify({ setup }));
+    } else {
+      ws.onopen = () => {
+        const setup = { ...sess.setup };
+        if (S.resumeHandle) setup.sessionResumption = { handle: S.resumeHandle };
+        ws.send(JSON.stringify({ setup }));
+      };
+    }
+  }
   ws.onerror = () => log('ws error');
   ws.onclose = (e) => {
-    clearTimeout(setupTimer);
+    if (setupTimer) clearTimeout(setupTimer);
     log('ws closed', e.code, e.reason);
     if (!S.running || S.ws !== ws) return;
     S.ws = null;
@@ -322,22 +403,18 @@ async function connectLive() {
   ws.onmessage = async (ev) => {
     const msg = JSON.parse(typeof ev.data === 'string' ? ev.data : await ev.data.text());
     if (msg.setupComplete) {
-      ready = true; clearTimeout(setupTimer); setUi('listening');
-      if (S.reconnects) snack('Reconnected'); S.reconnects = 0;
-      await startMicStream(ws);
-      const sendFrame = () => { const f = grabFrame(); if (f && ws.readyState === 1) ws.send(JSON.stringify({ realtimeInput: { video: { mimeType: 'image/jpeg', data: f } } })); };
-      S.timers.push(setInterval(sendFrame, 1000));
-      // Kick off as soon as the camera has a real frame, so the first reply names the object.
-      if (!S.kicked) { S.kicked = true; let tries = 0; const kick = () => { if (ws.readyState !== 1) return; if (!$('cam').videoWidth && tries++ < 30) return setTimeout(kick, 100); sendFrame(); ws.send(JSON.stringify({ realtimeInput: { text: "I'm pointing my camera at something broken. What is it and what's wrong?" } })); }; kick(); }
+      ready = true; if (setupTimer) clearTimeout(setupTimer);
+      if (S.running) onLiveReady(ws);
       return;
     }
+    if (!S.running) return;
     if (msg.sessionResumptionUpdate?.resumable && msg.sessionResumptionUpdate.newHandle) S.resumeHandle = msg.sessionResumptionUpdate.newHandle;
     const sc = msg.serverContent;
     if (sc) {
       for (const p of sc.modelTurn?.parts || []) {
         if (p.inlineData?.data && p.inlineData.mimeType?.startsWith('audio')) {
           const now = performance.now();
-          if (!S.firstAudioLogged) { S.firstAudioLogged = true; metric('tap_to_first_audio', now - S.tapAt); }
+          if (!S.firstAudioLogged && S.tapAt) { S.firstAudioLogged = true; metric('tap_to_first_audio', now - S.tapAt); }
           if (S.awaitReply && S.lastVoiceAt > S.turnEndAt) metric('end_of_speech_to_first_audio', now - S.lastVoiceAt);
           S.awaitReply = false;
           playPcm(p.inlineData.data, rateOf(p.inlineData.mimeType)); setUi('speaking');
@@ -345,7 +422,7 @@ async function connectLive() {
       }
       if (sc.outputTranscription?.text) { caption(sc.outputTranscription.text, !S.newTurn); S.newTurn = false; }
       if (sc.inputTranscription?.text) { log('heard:', sc.inputTranscription.text); if (/\bfixed\b/i.test(sc.inputTranscription.text)) requestFinish(); }
-      if (sc.interrupted) { stopPlayback(); setUi('listening'); S.turnEndAt = performance.now(); S.awaitReply = true; } // barge-in: flush now
+      if (sc.interrupted) { stopPlayback(); setUi('listening'); S.turnEndAt = performance.now(); S.awaitReply = true; }
       if (sc.turnComplete) { S.newTurn = true; afterPlayback(() => { if (S.ui === 'speaking') setUi('listening'); S.turnEndAt = performance.now(); S.awaitReply = true; }); }
     }
     if (msg.toolCall) {
@@ -359,8 +436,28 @@ async function connectLive() {
     }
     if (msg.goAway) log('goAway', JSON.stringify(msg.goAway));
   };
+  if (alreadySetup && S.running) onLiveReady(ws);
 }
-// Drop -> reconnect (resuming the conversation) up to 3 times; then fall back to snapshot mode.
+
+async function onLiveReady(ws) {
+  setUi('listening');
+  if (S.reconnects) snack('Reconnected'); S.reconnects = 0;
+  await startMicStream(ws);
+  const sendFrame = (force) => { const f = grabFrame(512, 0.65, force); if (f && ws.readyState === 1) ws.send(JSON.stringify({ realtimeInput: { video: { mimeType: 'image/jpeg', data: f } } })); };
+  S.timers.push(setInterval(() => sendFrame(false), 1000));
+  if (!S.kicked) {
+    S.kicked = true;
+    let tries = 0;
+    const kick = () => {
+      if (ws.readyState !== 1) return;
+      if (!$('cam').videoWidth && tries++ < 30) return setTimeout(kick, 80);
+      sendFrame(true);
+      ws.send(JSON.stringify({ realtimeInput: { text: "I'm pointing my camera at something broken. What is it and what's wrong?" } }));
+    };
+    kick();
+  }
+}
+
 function liveFailed(reason, wasReady = false) {
   if (!S.running || S.mode !== 'live') return;
   log('live failed:', reason);
@@ -426,6 +523,9 @@ function startSnapshot() {
     if (!said && Date.now() - lastReply < 4000) return;
     const image = grabFrame(768, 0.6); if (!image) return;
     S.heard = ''; S.busy = true;
+    const thinkAt = Date.now();
+    setUi('thinking');
+    const tickUi = setInterval(() => { if (S.ui === 'thinking') $('stateText').textContent = `Looking… ${Math.ceil((Date.now() - thinkAt) / 1000)}s`; }, 250);
     try {
       const r = await fetch('/snapshot', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ image, transcript: said, history: S.history }) });
       const d = await r.json(); if (!r.ok) throw new Error(d.error);
@@ -433,9 +533,10 @@ function startSnapshot() {
       if (said) S.history.push({ role: 'user', text: said });
       if (d.object) onObject({ object: d.object, fault: d.fault, new_price_sgd: d.new_price_sgd });
       if (d.say && d.say !== S.lastSay) { S.lastSay = d.say; S.history.push({ role: 'coach', text: d.say }); speak(d.say); }
+      else setUi('snapshot');
       if (d.fixed || /\bfixed\b/i.test(said)) requestFinish(d.summary || undefined);
-    } catch (e) { log('snapshot error', e.message); snack('Coach is busy, retrying…', 2500); }
-    finally { S.busy = false; }
+    } catch (e) { log('snapshot error', e.message); snack('Coach is busy, retrying…', 2500); setUi('snapshot'); }
+    finally { clearInterval(tickUi); S.busy = false; }
   };
   S.timers.push(setInterval(tick, 2500));
   tick();
