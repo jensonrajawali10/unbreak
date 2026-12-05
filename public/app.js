@@ -441,7 +441,8 @@ function playPcm(data, rate) {
   const buf = ctx.createBuffer(1, n, rate); const ch = buf.getChannelData(0);
   for (let i = 0; i < n; i++) { let v = bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8); if (v >= 32768) v -= 65536; ch[i] = v / 32768; }
   const src = ctx.createBufferSource(); src.buffer = buf; src.connect(ctx.destination);
-  S.playHead = Math.max(S.playHead, ctx.currentTime + 0.04); // ~40 ms jitter buffer; chunks play as they arrive src.start(S.playHead); S.playHead += buf.duration;
+  S.playHead = Math.max(S.playHead, ctx.currentTime + 0.04); // ~40 ms jitter buffer; chunks play as they arrive
+  src.start(S.playHead); S.playHead += buf.duration;
   S.playing.push(src); src.onended = () => { S.playing = S.playing.filter((x) => x !== src); };
 }
 function afterPlayback(fn) { const ms = Math.max(0, (S.playHead - (S.audioCtx?.currentTime || 0)) * 1000); setTimeout(fn, ms + 150); }
